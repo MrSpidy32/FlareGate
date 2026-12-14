@@ -1,0 +1,26 @@
+# Gradle & Android build artifacts
+.gradle/
+build/
+*/build/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Built native cloudflared binaries (reproducible via scripts/build-cloudflared.sh)
+app/src/main/jniLibs/**/*.so
+
+# Keystores & secrets
+*.jks
+*.keystore
+!debug.keystore
+
+# IDE files
+.idea/
+*.iml
+.DS_Store
+captures/
+.externalNativeBuild/
+.cxx/

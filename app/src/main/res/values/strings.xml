@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FlareGate</string>
+    <string name="notification_channel_name">Cloudflare Tunnel</string>
+    <string name="notification_channel_desc">Persistent status for active FlareGate tunnel connections</string>
+    <string name="action_stop_tunnel">Stop Tunnel</string>
+    <string name="action_copy_url">Copy URL</string>
+</resources>

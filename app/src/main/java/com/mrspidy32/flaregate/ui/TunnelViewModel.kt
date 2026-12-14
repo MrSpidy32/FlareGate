@@ -1,0 +1,114 @@
+package com.mrspidy32.flaregate.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.mrspidy32.flaregate.FlareGateApp
+import com.mrspidy32.flaregate.model.TunnelMode
+import com.mrspidy32.flaregate.model.TunnelProtocol
+import com.mrspidy32.flaregate.model.TunnelStatus
+import com.mrspidy32.flaregate.model.TunnelUiState
+import com.mrspidy32.flaregate.tunnel.CloudflaredParser
+import com.mrspidy32.flaregate.tunnel.TunnelForegroundService
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class TunnelViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as FlareGateApp
+    private val prefs = app.preferencesRepository
+    private val runtime = app.runtimeController
+
+    val uiState: StateFlow<TunnelUiState> = combine(
+        runtime.status,
+        prefs.settingsFlow,
+        runtime.logs,
+    ) { status, settings, logs ->
+        val tokenInfo = if (settings.cfToken.isNotBlank()) {
+            CloudflaredParser.parseTokenInfo(settings.cfToken).getOrNull()
+        } else {
+            null
+        }
+        TunnelUiState(
+            status = status,
+            settings = settings,
+            tokenInfo = tokenInfo,
+            logs = logs,
+            binaryAvailable = runtime.isBinaryAvailable(),
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = TunnelUiState(binaryAvailable = runtime.isBinaryAvailable()),
+    )
+
+    fun setMode(mode: TunnelMode) {
+        if (uiState.value.status.isRunning) return
+        runtime.clearError()
+        viewModelScope.launch {
+            prefs.updateMode(mode)
+        }
+    }
+
+    fun toggleTunnel(): Boolean {
+        val current = uiState.value
+        if (current.status.isActiveOrStarting) {
+            TunnelForegroundService.stopTunnel(app)
+            return true
+        }
+        if (current.status is TunnelStatus.Stopping) {
+            return true
+        }
+        if (current.settings.mode == TunnelMode.TOKEN &&
+            CloudflaredParser.parseTokenInfo(current.settings.cfToken).isFailure
+        ) {
+            return false
+        }
+        runtime.clearError()
+        TunnelForegroundService.startTunnel(app)
+        return true
+    }
+
+    fun saveTokenSettings(
+        token: String,
+        permanentUrlHint: String,
+        switchToTokenMode: Boolean,
+    ) {
+        runtime.clearError()
+        viewModelScope.launch {
+            prefs.updateTokenSettings(token, permanentUrlHint)
+            if (switchToTokenMode && token.isNotBlank()) {
+                prefs.updateMode(TunnelMode.TOKEN)
+            }
+        }
+    }
+
+    fun clearToken() {
+        runtime.clearError()
+        viewModelScope.launch {
+            prefs.clearToken()
+        }
+    }
+
+    fun saveQuickOptions(
+        localTargetUrl: String,
+        useHelloWorldOrigin: Boolean,
+        protocol: TunnelProtocol,
+    ) {
+        runtime.clearError()
+        viewModelScope.launch {
+            prefs.updateQuickOptions(localTargetUrl, useHelloWorldOrigin, protocol)
+        }
+    }
+
+    fun dismissError() {
+        runtime.clearError()
+    }
+
+    fun clearLogs() {
+        runtime.clearLogs()
+    }
+}

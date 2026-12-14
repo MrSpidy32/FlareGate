@@ -1,0 +1,123 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build Release APKs & Publish
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VERSION="${TAG#v}"
+          IFS='.' read -r MAJOR MINOR PATCH <<< "${VERSION%%-*}"
+          MAJOR="${MAJOR:-1}"
+          MINOR="${MINOR:-0}"
+          PATCH="${PATCH:-0}"
+          VERSION_CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version_name=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "version_code=${VERSION_CODE}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache: true
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android 37.2 platform & build-tools
+        run: yes | sdkmanager "platforms;android-37.2" "build-tools;37.0.0" >/dev/null
+
+      - name: Cache cloudflared Go build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ runner.os }}-cloudflared-go-${{ hashFiles('scripts/build-cloudflared.sh', 'cloudflared-android/overlay/android_compat.go') }}
+          restore-keys: |
+            ${{ runner.os }}-cloudflared-go-
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build patched cloudflared Android binaries
+        run: ./scripts/build-cloudflared.sh
+
+      - name: Prepare optional release signing keystore
+        id: signing
+        shell: bash
+        run: |
+          if [[ -n "${{ secrets.SIGNING_KEYSTORE_BASE64 }}" ]]; then
+            echo "${{ secrets.SIGNING_KEYSTORE_BASE64 }}" | base64 --decode > /tmp/flaregate-release.jks
+            echo "KEYSTORE_PATH=/tmp/flaregate-release.jks" >> "${GITHUB_ENV}"
+            echo "KEYSTORE_PASSWORD=${{ secrets.SIGNING_STORE_PASSWORD }}" >> "${GITHUB_ENV}"
+            echo "KEY_ALIAS=${{ secrets.SIGNING_KEY_ALIAS }}" >> "${GITHUB_ENV}"
+            echo "KEY_PASSWORD=${{ secrets.SIGNING_KEY_PASSWORD }}" >> "${GITHUB_ENV}"
+          fi
+
+      - name: Run unit tests and assemble release APKs
+        run: |
+          ./gradlew testDebugUnitTest assembleRelease \
+            -Pflaregate.abiSplits=true \
+            -Pflaregate.versionName="${{ steps.meta.outputs.version_name }}" \
+            -Pflaregate.versionCode="${{ steps.meta.outputs.version_code }}"
+
+      - name: Stage release artifacts
+        shell: bash
+        run: |
+          mkdir -p release-dist
+          TAG="${{ steps.meta.outputs.tag }}"
+          for apk in app/build/outputs/apk/release/*.apk; do
+            base="$(basename "${apk}")"
+            case "${base}" in
+              *arm64-v8a*)   cp "${apk}" "release-dist/FlareGate-${TAG}-arm64-v8a.apk" ;;
+              *armeabi-v7a*) cp "${apk}" "release-dist/FlareGate-${TAG}-armeabi-v7a.apk" ;;
+              *x86_64*)      cp "${apk}" "release-dist/FlareGate-${TAG}-x86_64.apk" ;;
+              *universal*)   cp "${apk}" "release-dist/FlareGate-${TAG}-universal.apk" ;;
+            esac
+          done
+          (cd release-dist && sha256sum *.apk > SHA256SUMS.txt)
+          ls -lh release-dist/
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: FlareGate ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            release-dist/*.apk
+            release-dist/SHA256SUMS.txt

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FF6B2C"
+        android:pathData="M24,24 L84,24 L84,84 L24,84 Z"
+        android:strokeAlpha="0"
+        android:fillAlpha="0" />
+    <!-- Outer portal arch -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,24C37.43,24 24,37.43 24,54C24,62.3 27.37,69.81 32.82,75.23L39.89,68.16C36.26,64.55 34,59.54 34,54C34,42.95 42.95,34 54,34C65.05,34 74,42.95 74,54C74,59.54 71.74,64.55 68.11,68.16L75.18,75.23C80.63,69.81 84,62.3 84,54C84,37.43 70.57,24 54,24Z" />
+    <!-- Inner flare core -->
+    <path
+        android:fillColor="#FFFFB596"
+        android:pathData="M54,40C46.27,40 40,46.27 40,54C40,61.73 46.27,68 54,68C61.73,68 68,61.73 68,54C68,46.27 61.73,40 54,40ZM54,60C50.69,60 48,57.31 48,54C48,50.69 50.69,48 54,48C57.31,48 60,50.69 60,54C60,57.31 57.31,60 54,60Z" />
+    <!-- Tunnel beam -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M50,64 L58,64 L58,84 L50,84 Z" />
+</vector>
