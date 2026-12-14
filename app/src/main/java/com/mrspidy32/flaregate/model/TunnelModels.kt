@@ -53,4 +53,5 @@ data class TunnelUiState(
     val tokenInfo: TunnelTokenInfo? = null,
     val logs: List<String> = emptyList(),
     val binaryAvailable: Boolean = true,
+    val lastCrashReport: String? = null,
 )

@@ -25,7 +25,7 @@ object AndroidNetworkEnv {
                 val formatted = if (addr is Inet6Address) "[$cleanHost]:53" else "$cleanHost:53"
                 discovered += formatted
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             // Fall back to public resolvers below.
         }
         discovered.addAll(fallbackDnsServers)
@@ -62,7 +62,7 @@ object AndroidNetworkEnv {
             }
             outFile.writeText(pem)
             outFile
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }

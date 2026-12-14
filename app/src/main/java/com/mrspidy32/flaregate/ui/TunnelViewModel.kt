@@ -1,6 +1,7 @@
 package com.mrspidy32.flaregate.ui
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.mrspidy32.flaregate.FlareGateApp
@@ -10,6 +11,7 @@ import com.mrspidy32.flaregate.model.TunnelStatus
 import com.mrspidy32.flaregate.model.TunnelUiState
 import com.mrspidy32.flaregate.tunnel.CloudflaredParser
 import com.mrspidy32.flaregate.tunnel.TunnelForegroundService
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -21,12 +23,14 @@ class TunnelViewModel(application: Application) : AndroidViewModel(application) 
     private val app = application as FlareGateApp
     private val prefs = app.preferencesRepository
     private val runtime = app.runtimeController
+    private val lastCrashReport = MutableStateFlow(app.readLastCrashReport())
 
     val uiState: StateFlow<TunnelUiState> = combine(
         runtime.status,
         prefs.settingsFlow,
         runtime.logs,
-    ) { status, settings, logs ->
+        lastCrashReport,
+    ) { status, settings, logs, crashReport ->
         val tokenInfo = if (settings.cfToken.isNotBlank()) {
             CloudflaredParser.parseTokenInfo(settings.cfToken).getOrNull()
         } else {
@@ -38,11 +42,15 @@ class TunnelViewModel(application: Application) : AndroidViewModel(application) 
             tokenInfo = tokenInfo,
             logs = logs,
             binaryAvailable = runtime.isBinaryAvailable(),
+            lastCrashReport = crashReport,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = TunnelUiState(binaryAvailable = runtime.isBinaryAvailable()),
+        initialValue = TunnelUiState(
+            binaryAvailable = runtime.isBinaryAvailable(),
+            lastCrashReport = lastCrashReport.value,
+        ),
     )
 
     fun setMode(mode: TunnelMode) {
@@ -53,10 +61,10 @@ class TunnelViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun toggleTunnel(): Boolean {
+    fun toggleTunnel(launchContext: Context = app): Boolean {
         val current = uiState.value
         if (current.status.isActiveOrStarting) {
-            TunnelForegroundService.stopTunnel(app)
+            TunnelForegroundService.stopTunnel(launchContext)
             return true
         }
         if (current.status is TunnelStatus.Stopping) {
@@ -68,7 +76,7 @@ class TunnelViewModel(application: Application) : AndroidViewModel(application) 
             return false
         }
         runtime.clearError()
-        TunnelForegroundService.startTunnel(app)
+        TunnelForegroundService.startTunnel(launchContext, current.settings)
         return true
     }
 
@@ -106,6 +114,11 @@ class TunnelViewModel(application: Application) : AndroidViewModel(application) 
 
     fun dismissError() {
         runtime.clearError()
+    }
+
+    fun dismissCrashReport() {
+        app.clearLastCrashReport()
+        lastCrashReport.value = null
     }
 
     fun clearLogs() {

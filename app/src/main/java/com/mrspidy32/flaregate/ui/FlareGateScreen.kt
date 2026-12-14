@@ -135,6 +135,7 @@ fun FlareGateScreen(
     onClearToken: () -> Unit,
     onSaveQuickOptions: (targetUrl: String, useHelloWorld: Boolean, protocol: TunnelProtocol) -> Unit,
     onDismissError: () -> Unit,
+    onDismissCrashReport: () -> Unit = {},
     onClearLogs: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -251,8 +252,33 @@ fun FlareGateScreen(
                         if (err != null) {
                             ErrorBannerCard(
                                 message = err.message,
+                                actionLabel = "Inspect logs",
                                 onDismiss = onDismissError,
-                                onOpenLogs = { showLogsSheet = true },
+                                onAction = { showLogsSheet = true },
+                            )
+                        }
+                    }
+
+                    val crashReport = uiState.lastCrashReport
+                    AnimatedVisibility(
+                        visible = crashReport != null && uiState.status !is TunnelStatus.Error,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically(),
+                    ) {
+                        if (crashReport != null) {
+                            val summary = crashReport.lineSequence()
+                                .drop(1)
+                                .firstOrNull { it.isNotBlank() }
+                                ?.take(120)
+                                ?: "Unexpected error recorded"
+                            ErrorBannerCard(
+                                message = "Previous crash captured: $summary",
+                                actionLabel = "Copy crash trace",
+                                onDismiss = onDismissCrashReport,
+                                onAction = {
+                                    copyToClipboard("crash trace", crashReport)
+                                    onDismissCrashReport()
+                                },
                             )
                         }
                     }
@@ -537,28 +563,34 @@ private fun CenterTunnelToggle(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) {
+                    val visualStage = when (status) {
+                        TunnelStatus.Idle, is TunnelStatus.Error -> ToggleVisualStage.IDLE
+                        is TunnelStatus.Starting -> ToggleVisualStage.CONNECTING
+                        TunnelStatus.Stopping -> ToggleVisualStage.STOPPING
+                        is TunnelStatus.Connected -> ToggleVisualStage.CONNECTED
+                    }
                     AnimatedContent(
-                        targetState = Triple(status::class, isConnected, isConnecting),
+                        targetState = visualStage,
                         transitionSpec = { fadeIn() togetherWith fadeOut() },
                         label = "toggleInner",
-                    ) { (_, connected, connecting) ->
+                    ) { stage ->
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            when {
-                                connecting -> {
+                            when (stage) {
+                                ToggleVisualStage.CONNECTING, ToggleVisualStage.STOPPING -> {
                                     LoadingIndicator(
                                         modifier = Modifier.size(48.dp),
                                         color = contentColor,
                                     )
                                     Text(
-                                        text = if (status is TunnelStatus.Stopping) "Stopping" else "Connecting",
+                                        text = if (stage == ToggleVisualStage.STOPPING) "Stopping" else "Connecting",
                                         style = MaterialTheme.typography.titleMedium,
                                     )
                                 }
 
-                                connected -> {
+                                ToggleVisualStage.CONNECTED -> {
                                     Icon(
                                         imageVector = Icons.Rounded.Stop,
                                         contentDescription = "Stop Tunnel",
@@ -575,7 +607,7 @@ private fun CenterTunnelToggle(
                                     )
                                 }
 
-                                else -> {
+                                ToggleVisualStage.IDLE -> {
                                     Icon(
                                         imageVector = Icons.Rounded.PowerSettingsNew,
                                         contentDescription = "Start Tunnel",
@@ -728,11 +760,19 @@ private fun LiveUrlCard(
     }
 }
 
+private enum class ToggleVisualStage {
+    IDLE,
+    CONNECTING,
+    STOPPING,
+    CONNECTED,
+}
+
 @Composable
 private fun ErrorBannerCard(
     message: String,
+    actionLabel: String,
     onDismiss: () -> Unit,
-    onOpenLogs: () -> Unit,
+    onAction: () -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -761,12 +801,12 @@ private fun ErrorBannerCard(
                 }
             }
             TextButton(
-                onClick = onOpenLogs,
+                onClick = onAction,
                 colors = ButtonDefaults.textButtonColors(
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 ),
             ) {
-                Text("Inspect logs")
+                Text(actionLabel)
             }
         }
     }

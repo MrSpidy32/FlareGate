@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mrspidy32.flaregate.model.TunnelMode
 import com.mrspidy32.flaregate.ui.FlareGateScreen
 import com.mrspidy32.flaregate.ui.TunnelViewModel
 import com.mrspidy32.flaregate.ui.theme.FlareGateTheme
@@ -35,14 +36,17 @@ class MainActivity : ComponentActivity() {
                 val notifLauncher = rememberLauncherForActivityResult(
                     ActivityResultContracts.RequestPermission(),
                 ) {
-                    viewModel.toggleTunnel()
+                    // Post until after ActivityResult delivery finishes so the activity is resumed before starting foreground service.
+                    window.decorView.post {
+                        viewModel.toggleTunnel(this@MainActivity)
+                    }
                 }
 
                 FlareGateScreen(
                     uiState = uiState,
                     onModeChange = viewModel::setMode,
                     onToggleTunnel = {
-                        val readyToStart = uiState.settings.mode == com.mrspidy32.flaregate.model.TunnelMode.QUICK ||
+                        val readyToStart = uiState.settings.mode == TunnelMode.QUICK ||
                             uiState.tokenInfo != null
                         if (!uiState.status.isActiveOrStarting &&
                             readyToStart &&
@@ -57,13 +61,14 @@ class MainActivity : ComponentActivity() {
                             notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             true
                         } else {
-                            viewModel.toggleTunnel()
+                            viewModel.toggleTunnel(this@MainActivity)
                         }
                     },
                     onSaveToken = viewModel::saveTokenSettings,
                     onClearToken = viewModel::clearToken,
                     onSaveQuickOptions = viewModel::saveQuickOptions,
                     onDismissError = viewModel::dismissError,
+                    onDismissCrashReport = viewModel::dismissCrashReport,
                     onClearLogs = viewModel::clearLogs,
                 )
             }

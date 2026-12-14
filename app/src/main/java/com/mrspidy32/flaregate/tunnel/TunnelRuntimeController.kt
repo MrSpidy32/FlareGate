@@ -122,6 +122,8 @@ class TunnelRuntimeController(private val appContext: Context) {
         appendLog("DNS servers: $dnsServers")
 
         val process = try {
+            appContext.filesDir.mkdirs()
+            appContext.cacheDir.mkdirs()
             ProcessBuilder(cmd).apply {
                 directory(appContext.filesDir)
                 redirectErrorStream(true)
@@ -141,9 +143,9 @@ class TunnelRuntimeController(private val appContext: Context) {
                     )
                 }
             }.start()
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             _status.value = TunnelStatus.Error(
-                "Failed to launch cloudflared: ${e.message ?: "unknown error"}",
+                "Failed to launch cloudflared: ${t.message ?: t::class.simpleName ?: "unknown error"}",
             )
             return
         }
@@ -176,9 +178,9 @@ class TunnelRuntimeController(private val appContext: Context) {
                     }
                 }
             }
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             if (!stopRequested) {
-                appendLog("Stream error: ${e.message}")
+                appendLog("Stream error: ${t.message}")
             }
         } finally {
             val exitCode = runCatching { process.waitFor() }.getOrDefault(-1)

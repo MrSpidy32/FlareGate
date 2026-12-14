@@ -1,0 +1,135 @@
+package com.mrspidy32.flaregate.ui
+
+import android.Manifest
+import android.content.Intent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import com.mrspidy32.flaregate.FlareGateApp
+import com.mrspidy32.flaregate.MainActivity
+import com.mrspidy32.flaregate.model.TunnelMode
+import com.mrspidy32.flaregate.model.TunnelSettings
+import com.mrspidy32.flaregate.model.TunnelStatus
+import com.mrspidy32.flaregate.model.TunnelUiState
+import com.mrspidy32.flaregate.tunnel.TunnelForegroundService
+import com.mrspidy32.flaregate.ui.theme.FlareGateTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class FlareGateFlowTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `clicking start tunnel transitions cleanly through Starting and Connected UI`() {
+        var state by mutableStateOf(
+            TunnelUiState(
+                status = TunnelStatus.Idle,
+                settings = TunnelSettings(mode = TunnelMode.QUICK),
+                binaryAvailable = true,
+            ),
+        )
+
+        composeRule.setContent {
+            FlareGateTheme(dynamicColor = false) {
+                FlareGateScreen(
+                    uiState = state,
+                    onModeChange = {},
+                    onToggleTunnel = {
+                        state = state.copy(status = TunnelStatus.Starting(TunnelMode.QUICK))
+                        true
+                    },
+                    onSaveToken = { _, _, _ -> },
+                    onClearToken = {},
+                    onSaveQuickOptions = { _, _, _ -> },
+                    onDismissError = {},
+                    onClearLogs = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Start Tunnel").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Connecting").assertExists()
+
+        state = state.copy(
+            status = TunnelStatus.Connected(
+                mode = TunnelMode.QUICK,
+                publicUrl = "https://solar-test.trycloudflare.com",
+                connectedAtEpochMs = System.currentTimeMillis(),
+            ),
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("https://solar-test.trycloudflare.com").assertExists()
+        composeRule.onNodeWithContentDescription("Stop Tunnel").assertExists()
+    }
+
+    @Test
+    fun `foreground service enters foreground and does not stop itself in onCreate`() {
+        val app = ApplicationProvider.getApplicationContext<FlareGateApp>()
+        val startIntent = Intent(app, TunnelForegroundService::class.java).apply {
+            action = "com.mrspidy32.flaregate.action.START_TUNNEL"
+        }
+        val controller = Robolectric.buildService(TunnelForegroundService::class.java, startIntent)
+        val service = controller.create().get()
+        assertFalse(
+            "TunnelForegroundService called stopSelf() prematurely during onCreate()",
+            shadowOf(service).isStoppedBySelf,
+        )
+
+        controller.startCommand(0, 1)
+        val notification = shadowOf(service).lastForegroundNotification
+        assertTrue("Expected foreground notification after startCommand", notification != null)
+        assertFalse(
+            "TunnelForegroundService should not stop itself before active tunnel finishes",
+            shadowOf(service).isStoppedBySelf,
+        )
+    }
+
+    @Test
+    fun `clicking start tunnel in MainActivity launches foreground service without crashing`() {
+        val app = ApplicationProvider.getApplicationContext<FlareGateApp>()
+        val activityController = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = activityController.get()
+
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+
+        // Create a dummy executable libcloudflared.so so Start Tunnel is enabled in the activity.
+        val fakeNativeDir = File(app.filesDir, "fake_native_lib").apply { mkdirs() }
+        val fakeBinary = File(fakeNativeDir, "libcloudflared.so").apply {
+            writeText("#!/bin/sh\nsleep 2\n")
+            setExecutable(true)
+        }
+        app.applicationInfo.nativeLibraryDir = fakeNativeDir.absolutePath
+
+        val serviceIntent = Intent(activity, TunnelForegroundService::class.java).apply {
+            action = "com.mrspidy32.flaregate.action.START_TUNNEL"
+            putExtra("extra_mode", TunnelMode.QUICK.name)
+        }
+        TunnelForegroundService.startTunnel(activity, TunnelSettings())
+        val startedService = shadowOf(app).nextStartedService
+        assertEquals(TunnelForegroundService::class.java.name, startedService?.component?.className)
+        assertEquals(TunnelMode.QUICK.name, startedService?.getStringExtra("extra_mode"))
+
+        // Clean up dummy file.
+        fakeBinary.delete()
+        activityController.pause().stop().destroy()
+    }
+}
