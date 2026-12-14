@@ -1,19 +1,26 @@
 package com.mrspidy32.flaregate.data
 
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import androidx.datastore.preferences.preferencesDataStoreFile
 import com.mrspidy32.flaregate.model.TunnelMode
 import com.mrspidy32.flaregate.model.TunnelProtocol
 import com.mrspidy32.flaregate.model.TunnelSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-private val Context.tunnelDataStore by preferencesDataStore(name = "flaregate_prefs")
+class TunnelPreferencesRepository(context: Context) {
 
-class TunnelPreferencesRepository(private val context: Context) {
+    // Scoped to this repository instance rather than a process-static delegate so fresh app
+    // contexts (e.g., per-test Robolectric applications) do not share deleted DataStore files.
+    private val dataStore: DataStore<Preferences> = PreferenceDataStoreFactory.create(
+        produceFile = { (context.applicationContext ?: context).preferencesDataStoreFile(DATA_STORE_NAME) },
+    )
 
     private object Keys {
         val MODE = stringPreferencesKey("tunnel_mode")
@@ -24,7 +31,7 @@ class TunnelPreferencesRepository(private val context: Context) {
         val PROTOCOL = stringPreferencesKey("tunnel_protocol")
     }
 
-    val settingsFlow: Flow<TunnelSettings> = context.tunnelDataStore.data.map { prefs ->
+    val settingsFlow: Flow<TunnelSettings> = dataStore.data.map { prefs ->
         val mode = prefs[Keys.MODE]?.let { runCatching { TunnelMode.valueOf(it) }.getOrNull() }
             ?: TunnelMode.QUICK
         val protocol = prefs[Keys.PROTOCOL]?.let { runCatching { TunnelProtocol.valueOf(it) }.getOrNull() }
@@ -42,7 +49,7 @@ class TunnelPreferencesRepository(private val context: Context) {
     }
 
     suspend fun updateMode(mode: TunnelMode) {
-        context.tunnelDataStore.edit { it[Keys.MODE] = mode.name }
+        dataStore.edit { it[Keys.MODE] = mode.name }
     }
 
     suspend fun updateTokenSettings(
@@ -50,14 +57,14 @@ class TunnelPreferencesRepository(private val context: Context) {
         permanentUrlHint: String,
     ) {
         val cleanToken = cfToken.trim().replace("\\s+".toRegex(), "")
-        context.tunnelDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.CF_TOKEN_ENC] = TokenCipher.encrypt(cleanToken)
             prefs[Keys.PERMANENT_URL_HINT] = permanentUrlHint.trim()
         }
     }
 
     suspend fun clearToken() {
-        context.tunnelDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs.remove(Keys.CF_TOKEN_ENC)
             prefs.remove(Keys.PERMANENT_URL_HINT)
             if (prefs[Keys.MODE] == TunnelMode.TOKEN.name) {
@@ -71,10 +78,14 @@ class TunnelPreferencesRepository(private val context: Context) {
         useHelloWorldOrigin: Boolean,
         protocol: TunnelProtocol,
     ) {
-        context.tunnelDataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             prefs[Keys.LOCAL_TARGET_URL] = localTargetUrl.trim().ifEmpty { TunnelSettings.DEFAULT_LOCAL_TARGET_URL }
             prefs[Keys.USE_HELLO_WORLD] = useHelloWorldOrigin
             prefs[Keys.PROTOCOL] = protocol.name
         }
+    }
+
+    private companion object {
+        const val DATA_STORE_NAME = "flaregate_prefs"
     }
 }

@@ -3,6 +3,8 @@ package com.mrspidy32.flaregate.ui
 import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.mrspidy32.flaregate.FlareGateApp
 import com.mrspidy32.flaregate.model.TunnelMode
@@ -123,5 +125,19 @@ class TunnelViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearLogs() {
         runtime.clearLogs()
+    }
+
+    companion object {
+        /**
+         * Avoids ViewModelProvider.AndroidViewModelFactory's static singleton cache so each Activity
+         * binds to its own Application instance across process/test lifecycles without reflection.
+         */
+        fun factory(application: FlareGateApp): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    return TunnelViewModel(application) as T
+                }
+            }
     }
 }

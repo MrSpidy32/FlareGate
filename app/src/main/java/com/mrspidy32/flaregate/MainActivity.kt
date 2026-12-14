@@ -23,7 +23,9 @@ import com.mrspidy32.flaregate.ui.theme.FlareGateTheme
 
 class MainActivity : ComponentActivity() {
 
-    private val viewModel: TunnelViewModel by viewModels()
+    private val viewModel: TunnelViewModel by viewModels {
+        TunnelViewModel.factory(application as FlareGateApp)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

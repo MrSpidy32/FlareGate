@@ -2,6 +2,7 @@ package com.mrspidy32.flaregate.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -57,7 +58,9 @@ class MainActivityFlowTest {
         )
         assertTrue("Expected binaryAvailable to be true", app.runtimeController.isBinaryAvailable())
 
-        activityRule.onNodeWithText("Start Tunnel").assertExists().performClick()
+        val startNode = activityRule.onNodeWithText("Start Tunnel").assertExists()
+        startNode.assertIsEnabled()
+        startNode.performClick()
         activityRule.waitForIdle()
         org.robolectric.shadows.ShadowLooper.idleMainLooper()
 
