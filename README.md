@@ -4,6 +4,23 @@ A clean, modern Android client for **Cloudflare Tunnel (`cloudflared`)** designe
 
 Tap the central morphing toggle to spin up a quick temporary `https://*.trycloudflare.com` tunnel in seconds, or paste a Cloudflare Tunnel Token to run a permanent custom-domain tunnel directly from your Android device — no root required.
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><b>Home / Ready</b></td>
+    <td align="center"><b>Live Temporary URL</b></td>
+    <td align="center"><b>CF Token Setup</b></td>
+    <td align="center"><b>cloudflared Logs</b></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/home.png" width="210" alt="FlareGate Home Ready Screen" /></td>
+    <td><img src="docs/screenshots/connected.png" width="210" alt="FlareGate Connected Live URL Screen" /></td>
+    <td><img src="docs/screenshots/cf-token.png" width="210" alt="FlareGate Cloudflare Token Configuration" /></td>
+    <td><img src="docs/screenshots/logs.png" width="210" alt="FlareGate cloudflared Logs Sheet" /></td>
+  </tr>
+</table>
+
 ## Features
 
 - **One-Tap Center Toggle (Material 3 Expressive)**
