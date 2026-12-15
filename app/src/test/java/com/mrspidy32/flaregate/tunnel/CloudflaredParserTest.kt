@@ -1,5 +1,6 @@
 package com.mrspidy32.flaregate.tunnel
 
+import com.mrspidy32.flaregate.model.LocalOriginMode
 import com.mrspidy32.flaregate.model.TunnelMode
 import com.mrspidy32.flaregate.model.TunnelProtocol
 import com.mrspidy32.flaregate.model.TunnelSettings
@@ -74,7 +75,7 @@ class CloudflaredParserTest {
             TunnelSettings(
                 mode = TunnelMode.QUICK,
                 localTargetUrl = "9000",
-                useHelloWorldOrigin = false,
+                originMode = LocalOriginMode.LOCAL_URL,
                 protocol = TunnelProtocol.HTTP2,
             ),
         )
@@ -87,7 +88,7 @@ class CloudflaredParserTest {
             bin,
             TunnelSettings(
                 mode = TunnelMode.QUICK,
-                useHelloWorldOrigin = true,
+                originMode = LocalOriginMode.HELLO_WORLD,
                 protocol = TunnelProtocol.AUTO,
             ),
         )

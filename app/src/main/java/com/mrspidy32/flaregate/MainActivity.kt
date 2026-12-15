@@ -1,9 +1,13 @@
 package com.mrspidy32.flaregate
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -16,7 +20,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mrspidy32.flaregate.model.LocalOriginMode
 import com.mrspidy32.flaregate.model.TunnelMode
+import com.mrspidy32.flaregate.tunnel.TunnelForegroundService
 import com.mrspidy32.flaregate.ui.FlareGateScreen
 import com.mrspidy32.flaregate.ui.TunnelViewModel
 import com.mrspidy32.flaregate.ui.theme.FlareGateTheme
@@ -30,6 +36,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleShortcutIntent(intent)
 
         setContent {
             FlareGateTheme {
@@ -48,8 +55,11 @@ class MainActivity : ComponentActivity() {
                     uiState = uiState,
                     onModeChange = viewModel::setMode,
                     onToggleTunnel = {
-                        val readyToStart = uiState.settings.mode == TunnelMode.QUICK ||
-                            uiState.tokenInfo != null
+                        val readyToStart = when (uiState.settings.mode) {
+                            TunnelMode.TOKEN -> uiState.tokenInfo != null
+                            TunnelMode.QUICK -> uiState.settings.originMode != LocalOriginMode.FILE_SHARE ||
+                                uiState.settings.sharedUri.isNotBlank()
+                        }
                         if (!uiState.status.isActiveOrStarting &&
                             readyToStart &&
                             !askedNotif &&
@@ -69,11 +79,48 @@ class MainActivity : ComponentActivity() {
                     onSaveToken = viewModel::saveTokenSettings,
                     onClearToken = viewModel::clearToken,
                     onSaveQuickOptions = viewModel::saveQuickOptions,
+                    onSaveSharedTarget = viewModel::saveSharedTarget,
                     onDismissError = viewModel::dismissError,
                     onDismissCrashReport = viewModel::dismissCrashReport,
                     onClearLogs = viewModel::clearLogs,
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShortcutIntent(intent)
+    }
+
+    private fun handleShortcutIntent(shortcutIntent: Intent?) {
+        when (shortcutIntent?.action) {
+            ACTION_COPY_URL -> {
+                val url = shortcutIntent.getStringExtra(EXTRA_PUBLIC_URL).orEmpty()
+                if (url.isNotBlank()) {
+                    val cm = getSystemService(ClipboardManager::class.java)
+                    cm?.setPrimaryClip(ClipData.newPlainText("tunnel URL", url))
+                    Toast.makeText(this, "Copied tunnel URL", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            ACTION_TOGGLE_FROM_WIDGET -> {
+                window.decorView.post {
+                    val app = application as FlareGateApp
+                    if (app.runtimeController.status.value.isActiveOrStarting) {
+                        TunnelForegroundService.stopTunnel(this)
+                    } else {
+                        TunnelForegroundService.startTunnel(this)
+                    }
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val ACTION_COPY_URL = "com.mrspidy32.flaregate.action.COPY_URL"
+        const val ACTION_TOGGLE_FROM_WIDGET = "com.mrspidy32.flaregate.action.TOGGLE_FROM_WIDGET"
+        const val EXTRA_PUBLIC_URL = "extra_public_url"
     }
 }

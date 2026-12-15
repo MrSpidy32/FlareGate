@@ -2,6 +2,7 @@ package com.mrspidy32.flaregate
 
 import android.app.Application
 import com.mrspidy32.flaregate.data.TunnelPreferencesRepository
+import com.mrspidy32.flaregate.system.SystemIntegrationSync
 import com.mrspidy32.flaregate.tunnel.TunnelRuntimeController
 import java.io.File
 import java.io.PrintWriter
@@ -19,7 +20,9 @@ class FlareGateApp : Application() {
         super.onCreate()
         installCrashRecorder()
         preferencesRepository = TunnelPreferencesRepository(this)
-        runtimeController = TunnelRuntimeController(this)
+        runtimeController = TunnelRuntimeController(this).apply {
+            onSystemUiRefresh = { SystemIntegrationSync.refresh(this@FlareGateApp) }
+        }
     }
 
     fun readLastCrashReport(): String? {

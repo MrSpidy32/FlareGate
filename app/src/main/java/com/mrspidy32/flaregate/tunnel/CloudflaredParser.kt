@@ -1,5 +1,6 @@
 package com.mrspidy32.flaregate.tunnel
 
+import com.mrspidy32.flaregate.model.LocalOriginMode
 import com.mrspidy32.flaregate.model.TunnelMode
 import com.mrspidy32.flaregate.model.TunnelSettings
 import com.mrspidy32.flaregate.model.TunnelTokenInfo
@@ -100,7 +101,11 @@ object CloudflaredParser {
         }
     }
 
-    fun buildCommandArgs(binaryPath: String, settings: TunnelSettings): List<String> {
+    fun buildCommandArgs(
+        binaryPath: String,
+        settings: TunnelSettings,
+        overrideLocalOriginUrl: String? = null,
+    ): List<String> {
         val args = mutableListOf(
             binaryPath,
             "tunnel",
@@ -111,11 +116,13 @@ object CloudflaredParser {
 
         when (settings.mode) {
             TunnelMode.QUICK -> {
-                if (settings.useHelloWorldOrigin) {
+                if (settings.originMode == LocalOriginMode.HELLO_WORLD) {
                     args += "--hello-world"
                 } else {
+                    val target = overrideLocalOriginUrl?.takeIf { it.isNotBlank() }
+                        ?: normalizeTargetUrl(settings.localTargetUrl)
                     args += "--url"
-                    args += normalizeTargetUrl(settings.localTargetUrl)
+                    args += target
                 }
             }
 

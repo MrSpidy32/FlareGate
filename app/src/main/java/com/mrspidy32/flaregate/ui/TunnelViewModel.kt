@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.mrspidy32.flaregate.FlareGateApp
+import com.mrspidy32.flaregate.model.LocalOriginMode
 import com.mrspidy32.flaregate.model.TunnelMode
 import com.mrspidy32.flaregate.model.TunnelProtocol
 import com.mrspidy32.flaregate.model.TunnelStatus
@@ -28,24 +29,31 @@ class TunnelViewModel(application: Application) : AndroidViewModel(application) 
     private val lastCrashReport = MutableStateFlow(app.readLastCrashReport())
 
     val uiState: StateFlow<TunnelUiState> = combine(
-        runtime.status,
-        prefs.settingsFlow,
-        runtime.logs,
+        combine(
+            runtime.status,
+            prefs.settingsFlow,
+            runtime.logs,
+            runtime.metrics,
+            runtime.activeLocalOriginUrl,
+        ) { status, settings, logs, metrics, activeLocalOrigin ->
+            val tokenInfo = if (settings.cfToken.isNotBlank()) {
+                CloudflaredParser.parseTokenInfo(settings.cfToken).getOrNull()
+            } else {
+                null
+            }
+            TunnelUiState(
+                status = status,
+                settings = settings,
+                tokenInfo = tokenInfo,
+                logs = logs,
+                metrics = metrics,
+                activeLocalOriginUrl = activeLocalOrigin,
+                binaryAvailable = runtime.isBinaryAvailable(),
+            )
+        },
         lastCrashReport,
-    ) { status, settings, logs, crashReport ->
-        val tokenInfo = if (settings.cfToken.isNotBlank()) {
-            CloudflaredParser.parseTokenInfo(settings.cfToken).getOrNull()
-        } else {
-            null
-        }
-        TunnelUiState(
-            status = status,
-            settings = settings,
-            tokenInfo = tokenInfo,
-            logs = logs,
-            binaryAvailable = runtime.isBinaryAvailable(),
-            lastCrashReport = crashReport,
-        )
+    ) { base, crashReport ->
+        base.copy(lastCrashReport = crashReport)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -77,6 +85,12 @@ class TunnelViewModel(application: Application) : AndroidViewModel(application) 
         ) {
             return false
         }
+        if (current.settings.mode == TunnelMode.QUICK &&
+            current.settings.originMode == LocalOriginMode.FILE_SHARE &&
+            current.settings.sharedUri.isBlank()
+        ) {
+            return false
+        }
         runtime.clearError()
         TunnelForegroundService.startTunnel(launchContext, current.settings)
         return true
@@ -105,12 +119,34 @@ class TunnelViewModel(application: Application) : AndroidViewModel(application) 
 
     fun saveQuickOptions(
         localTargetUrl: String,
-        useHelloWorldOrigin: Boolean,
+        originMode: LocalOriginMode,
         protocol: TunnelProtocol,
+        proxyAuthEnabled: Boolean = false,
+        proxyUsername: String = "",
+        proxyPassword: String = "",
     ) {
         runtime.clearError()
         viewModelScope.launch {
-            prefs.updateQuickOptions(localTargetUrl, useHelloWorldOrigin, protocol)
+            prefs.updateQuickOptions(
+                localTargetUrl = localTargetUrl,
+                originMode = originMode,
+                protocol = protocol,
+                proxyAuthEnabled = proxyAuthEnabled,
+                proxyUsername = proxyUsername,
+                proxyPassword = proxyPassword,
+            )
+        }
+    }
+
+    fun saveSharedTarget(
+        uri: String,
+        displayName: String,
+        isDirectory: Boolean,
+        activateShareMode: Boolean = true,
+    ) {
+        runtime.clearError()
+        viewModelScope.launch {
+            prefs.updateSharedTarget(uri, displayName, isDirectory, activateShareMode)
         }
     }
 

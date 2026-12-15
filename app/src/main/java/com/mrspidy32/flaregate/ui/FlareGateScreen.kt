@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -41,6 +43,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
@@ -49,9 +52,14 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
@@ -115,15 +123,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import com.mrspidy32.flaregate.model.LocalOriginMode
+import com.mrspidy32.flaregate.model.TunnelMetrics
 import com.mrspidy32.flaregate.model.TunnelMode
 import com.mrspidy32.flaregate.model.TunnelProtocol
 import com.mrspidy32.flaregate.model.TunnelSettings
 import com.mrspidy32.flaregate.model.TunnelStatus
 import com.mrspidy32.flaregate.model.TunnelTokenInfo
 import com.mrspidy32.flaregate.model.TunnelUiState
+import com.mrspidy32.flaregate.server.AndroidSafShareProvider
+import com.mrspidy32.flaregate.server.EmbeddedOriginServer
+import com.mrspidy32.flaregate.server.ShareWebUiRenderer
 import com.mrspidy32.flaregate.tunnel.CloudflaredParser
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -133,7 +147,15 @@ fun FlareGateScreen(
     onToggleTunnel: () -> Boolean,
     onSaveToken: (token: String, urlHint: String, switchToToken: Boolean) -> Unit,
     onClearToken: () -> Unit,
-    onSaveQuickOptions: (targetUrl: String, useHelloWorld: Boolean, protocol: TunnelProtocol) -> Unit,
+    onSaveQuickOptions: (
+        targetUrl: String,
+        originMode: LocalOriginMode,
+        protocol: TunnelProtocol,
+        proxyAuthEnabled: Boolean,
+        proxyUsername: String,
+        proxyPassword: String,
+    ) -> Unit,
+    onSaveSharedTarget: (uri: String, displayName: String, isDirectory: Boolean, activateShareMode: Boolean) -> Unit = { _, _, _, _ -> },
     onDismissError: () -> Unit,
     onDismissCrashReport: () -> Unit = {},
     onClearLogs: () -> Unit,
@@ -146,12 +168,38 @@ fun FlareGateScreen(
     var showConfigSheet by rememberSaveable { mutableStateOf(false) }
     var focusTokenTab by rememberSaveable { mutableStateOf(false) }
     var showLogsSheet by rememberSaveable { mutableStateOf(false) }
+    var qrUrlToShow by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun showMessage(msg: String) {
         scope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(msg)
         }
+    }
+
+    fun handleSafSelection(uri: android.net.Uri?, isTree: Boolean) {
+        if (uri == null) return
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
+        val (displayName, isDir) = AndroidSafShareProvider.readPickerMetadata(context, uri, isTree)
+        onSaveSharedTarget(uri.toString(), displayName, isDir, true)
+        showMessage("Ready to share: $displayName")
+    }
+
+    val pickFileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        handleSafSelection(uri, isTree = false)
+    }
+
+    val pickFolderLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        handleSafSelection(uri, isTree = true)
     }
 
     fun copyToClipboard(label: String, text: String) {
@@ -204,8 +252,12 @@ fun FlareGateScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically),
                 ) {
                     CenterTunnelToggle(
                         status = uiState.status,
@@ -215,9 +267,17 @@ fun FlareGateScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             val startedOrStopped = onToggleTunnel()
                             if (!startedOrStopped) {
-                                focusTokenTab = true
-                                showConfigSheet = true
-                                showMessage("Add a Cloudflare tunnel token to connect")
+                                if (uiState.settings.mode == TunnelMode.QUICK &&
+                                    uiState.settings.originMode == LocalOriginMode.FILE_SHARE
+                                ) {
+                                    focusTokenTab = false
+                                    showConfigSheet = true
+                                    showMessage("Pick a file or folder to share first")
+                                } else {
+                                    focusTokenTab = true
+                                    showConfigSheet = true
+                                    showMessage("Add a Cloudflare tunnel token to connect")
+                                }
                             }
                         },
                     )
@@ -229,17 +289,30 @@ fun FlareGateScreen(
                     ) {
                         val connected = uiState.status as? TunnelStatus.Connected
                         if (connected != null) {
-                            LiveUrlCard(
-                                connected = connected,
-                                tokenInfo = uiState.tokenInfo,
-                                onCopy = { url -> copyToClipboard("tunnel URL", url) },
-                                onOpen = { url -> openUrlInBrowser(context, url) },
-                                onShare = { url -> shareUrl(context, url) },
-                                onEditPermanentUrl = {
-                                    focusTokenTab = true
-                                    showConfigSheet = true
-                                },
-                            )
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                LiveUrlCard(
+                                    connected = connected,
+                                    settings = uiState.settings,
+                                    tokenInfo = uiState.tokenInfo,
+                                    onCopy = { url -> copyToClipboard("tunnel URL", url) },
+                                    onCopyBridge = { cmd -> copyToClipboard("proxy bridge command", cmd) },
+                                    onShowQr = { url -> qrUrlToShow = url },
+                                    onOpen = { url -> openUrlInBrowser(context, url) },
+                                    onShare = { url -> shareUrl(context, url) },
+                                    onEditPermanentUrl = {
+                                        focusTokenTab = true
+                                        showConfigSheet = true
+                                    },
+                                )
+
+                                LiveEdgeStatsCard(
+                                    metrics = uiState.metrics,
+                                    activeLocalOriginUrl = uiState.activeLocalOriginUrl,
+                                )
+                            }
                         }
                     }
 
@@ -309,6 +382,8 @@ fun FlareGateScreen(
             initialFocusToken = focusTokenTab,
             locked = uiState.status.isRunning,
             onDismiss = { showConfigSheet = false },
+            onPickFile = { pickFileLauncher.launch(arrayOf("*/*")) },
+            onPickFolder = { pickFolderLauncher.launch(null) },
             onSaveToken = { token, hint ->
                 onSaveToken(token, hint, true)
                 showConfigSheet = false
@@ -318,11 +393,20 @@ fun FlareGateScreen(
                 onClearToken()
                 showMessage("Cloudflare token removed")
             },
-            onSaveQuickOptions = { targetUrl, helloWorld, protocol ->
-                onSaveQuickOptions(targetUrl, helloWorld, protocol)
+            onSaveQuickOptions = { targetUrl, originMode, protocol, authEnabled, username, password ->
+                onSaveQuickOptions(targetUrl, originMode, protocol, authEnabled, username, password)
                 showConfigSheet = false
                 showMessage("Tunnel options updated")
             },
+        )
+    }
+
+    qrUrlToShow?.let { qrUrl ->
+        QrCodeDialog(
+            url = qrUrl,
+            onCopy = { copyToClipboard("tunnel URL", qrUrl) },
+            onShare = { shareUrl(context, qrUrl) },
+            onDismiss = { qrUrlToShow = null },
         )
     }
 
@@ -649,8 +733,11 @@ private fun CenterTunnelToggle(
 @Composable
 private fun LiveUrlCard(
     connected: TunnelStatus.Connected,
+    settings: TunnelSettings,
     tokenInfo: TunnelTokenInfo?,
     onCopy: (String) -> Unit,
+    onCopyBridge: (String) -> Unit,
+    onShowQr: (String) -> Unit,
     onOpen: (String) -> Unit,
     onShare: (String) -> Unit,
     onEditPermanentUrl: () -> Unit,
@@ -677,12 +764,30 @@ private fun LiveUrlCard(
                 ) {
                     Text(
                         text = if (connected.mode == TunnelMode.QUICK) {
-                            "Temporary URL"
+                            when (settings.originMode) {
+                                LocalOriginMode.FILE_SHARE -> "File Share URL"
+                                LocalOriginMode.HTTP_PROXY -> "HTTP Proxy URL"
+                                LocalOriginMode.HELLO_WORLD -> "Demo URL"
+                                LocalOriginMode.LOCAL_URL -> "Temporary URL"
+                            }
                         } else {
                             "Permanent Tunnel"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+
+                if (connected.mode == TunnelMode.QUICK &&
+                    settings.originMode == LocalOriginMode.FILE_SHARE &&
+                    settings.sharedDisplayName.isNotBlank()
+                ) {
+                    Text(
+                        text = settings.sharedDisplayName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
@@ -724,6 +829,10 @@ private fun LiveUrlCard(
                         Text("Copy URL")
                     }
 
+                    FilledTonalIconButton(onClick = { onShowQr(publicUrl) }) {
+                        Icon(Icons.Rounded.QrCode2, contentDescription = "Show QR Code")
+                    }
+
                     FilledTonalIconButton(onClick = { onShare(publicUrl) }) {
                         Icon(Icons.Rounded.Share, contentDescription = "Share URL")
                     }
@@ -736,6 +845,39 @@ private fun LiveUrlCard(
                         ),
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open URL")
+                    }
+                }
+
+                if (connected.mode == TunnelMode.QUICK && settings.originMode == LocalOriginMode.HTTP_PROXY) {
+                    val hostOnly = publicUrl.removePrefix("https://").removePrefix("http://")
+                    val keyQuery = if (settings.proxyAuthEnabled && settings.proxyPassword.isNotBlank()) {
+                        "?key=${ShareWebUiRenderer.urlEncode(settings.proxyPassword)}"
+                    } else {
+                        ""
+                    }
+                    val bridgeCmd = "curl -fsSL $publicUrl/bridge.py$keyQuery | python3 - $hostOnly 8888"
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "HTTP gateway: $publicUrl/proxy?url=… • Open URL for browser dashboard & local CONNECT bridge.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(
+                                onClick = { onCopyBridge(bridgeCmd) },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Copy local CONNECT bridge command")
+                            }
+                        }
                     }
                 }
             } else {
@@ -756,6 +898,153 @@ private fun LiveUrlCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LiveEdgeStatsCard(
+    metrics: TunnelMetrics,
+    activeLocalOriginUrl: String?,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Hub,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = "Live Edge & Data",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (metrics.protocol.isNotBlank()) {
+                        TelemetryBadge(text = metrics.protocol.uppercase(Locale.US))
+                    }
+                    if (metrics.smoothedRttMs != null) {
+                        TelemetryBadge(text = "${metrics.smoothedRttMs} ms")
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TelemetryCell(
+                    label = "Edge POP",
+                    value = metrics.edgeLocation.ifBlank { "Syncing…" }.uppercase(Locale.US),
+                    sub = "${metrics.haConnections} HA active",
+                    modifier = Modifier.weight(1f),
+                )
+                TelemetryCell(
+                    label = "Data Used",
+                    value = ShareWebUiRenderer.formatBytes(metrics.totalBytes),
+                    sub = "↓ ${ShareWebUiRenderer.formatBytes(metrics.rxBytes)} • ↑ ${ShareWebUiRenderer.formatBytes(metrics.txBytes)}",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TelemetryCell(
+                    label = "Requests",
+                    value = metrics.totalRequests.toString(),
+                    sub = "${metrics.concurrentRequests} concurrent",
+                    modifier = Modifier.weight(1f),
+                )
+                TelemetryCell(
+                    label = "Errors",
+                    value = metrics.requestErrors.toString(),
+                    sub = "${"%.1f".format(Locale.US, metrics.errorRatePercent)}% error rate",
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            if (activeLocalOriginUrl != null) {
+                Text(
+                    text = "Local loopback origin: $activeLocalOriginUrl",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TelemetryBadge(text: String) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+    }
+}
+
+@Composable
+private fun TelemetryCell(
+    label: String,
+    value: String,
+    sub: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = sub,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -840,10 +1129,19 @@ private fun BottomQuickDock(
                 label = {
                     val targetSummary = if (settings.mode == TunnelMode.TOKEN) {
                         "Protocol: ${settings.protocol.label}"
-                    } else if (settings.useHelloWorldOrigin) {
-                        "Origin: Demo Page"
                     } else {
-                        settings.localTargetUrl.removePrefix("http://")
+                        when (settings.originMode) {
+                            LocalOriginMode.HELLO_WORLD -> "Origin: Demo Page"
+                            LocalOriginMode.FILE_SHARE -> {
+                                val name = settings.sharedDisplayName.ifBlank { "Pick…" }
+                                "Share: $name"
+                            }
+
+                            LocalOriginMode.HTTP_PROXY ->
+                                if (settings.proxyAuthEnabled) "HTTP Proxy (Auth)" else "HTTP Proxy"
+
+                            LocalOriginMode.LOCAL_URL -> settings.localTargetUrl.removePrefix("http://")
+                        }
                     }
                     Text(
                         text = targetSummary,
@@ -892,9 +1190,18 @@ private fun TunnelConfigSheet(
     initialFocusToken: Boolean,
     locked: Boolean,
     onDismiss: () -> Unit,
+    onPickFile: () -> Unit,
+    onPickFolder: () -> Unit,
     onSaveToken: (token: String, urlHint: String) -> Unit,
     onClearToken: () -> Unit,
-    onSaveQuickOptions: (targetUrl: String, useHelloWorld: Boolean, protocol: TunnelProtocol) -> Unit,
+    onSaveQuickOptions: (
+        targetUrl: String,
+        originMode: LocalOriginMode,
+        protocol: TunnelProtocol,
+        proxyAuthEnabled: Boolean,
+        proxyUsername: String,
+        proxyPassword: String,
+    ) -> Unit,
 ) {
     val context = LocalContext.current
     val sheetState = rememberBottomSheetState(
@@ -909,8 +1216,21 @@ private fun TunnelConfigSheet(
     var showTokenPlain by rememberSaveable { mutableStateOf(false) }
 
     var targetInput by rememberSaveable { mutableStateOf(settings.localTargetUrl) }
-    var useHelloWorld by rememberSaveable { mutableStateOf(settings.useHelloWorldOrigin) }
+    var originMode by rememberSaveable { mutableStateOf(settings.originMode) }
     var protocol by rememberSaveable { mutableStateOf(settings.protocol) }
+    var proxyAuthEnabled by rememberSaveable { mutableStateOf(settings.proxyAuthEnabled) }
+    var proxyUsername by rememberSaveable { mutableStateOf(settings.proxyUsername) }
+    var proxyPassword by rememberSaveable {
+        mutableStateOf(
+            settings.proxyPassword.ifBlank { EmbeddedOriginServer.generateRandomPassword() },
+        )
+    }
+
+    LaunchedEffect(settings.sharedUri, settings.originMode) {
+        if (settings.sharedUri.isNotBlank() && settings.originMode == LocalOriginMode.FILE_SHARE) {
+            originMode = LocalOriginMode.FILE_SHARE
+        }
+    }
 
     val parsedTokenResult = remember(tokenInput) {
         if (tokenInput.isBlank()) null else CloudflaredParser.parseTokenInfo(tokenInput)
@@ -1063,45 +1383,225 @@ private fun TunnelConfigSheet(
                     }
                 }
             } else {
-                OutlinedTextField(
-                    value = targetInput,
-                    onValueChange = { targetInput = it },
-                    enabled = !locked && !useHelloWorld,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Local Target URL or Port") },
-                    placeholder = { Text("http://127.0.0.1:8080") },
-                    singleLine = true,
-                    supportingText = {
-                        Text("Example: http://127.0.0.1:8080 or just 3000")
-                    },
+                Text(
+                    text = "Local Origin Mode",
+                    style = MaterialTheme.typography.titleSmall,
                 )
 
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Built-in Demo Origin",
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            Text(
-                                text = "Serve Cloudflare's Hello World page for instant testing",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = useHelloWorld,
-                            onCheckedChange = { useHelloWorld = it },
+                        ToggleButton(
+                            checked = originMode == LocalOriginMode.LOCAL_URL,
+                            onCheckedChange = { if (it) originMode = LocalOriginMode.LOCAL_URL },
                             enabled = !locked,
+                            modifier = Modifier.weight(1f),
+                            shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
+                        ) {
+                            Text("Port / URL", maxLines = 1)
+                        }
+                        ToggleButton(
+                            checked = originMode == LocalOriginMode.FILE_SHARE,
+                            onCheckedChange = { if (it) originMode = LocalOriginMode.FILE_SHARE },
+                            enabled = !locked,
+                            modifier = Modifier.weight(1f),
+                            shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
+                        ) {
+                            Text("File Share", maxLines = 1)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                    ) {
+                        ToggleButton(
+                            checked = originMode == LocalOriginMode.HTTP_PROXY,
+                            onCheckedChange = { if (it) originMode = LocalOriginMode.HTTP_PROXY },
+                            enabled = !locked,
+                            modifier = Modifier.weight(1f),
+                            shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
+                        ) {
+                            Text("HTTP Proxy", maxLines = 1)
+                        }
+                        ToggleButton(
+                            checked = originMode == LocalOriginMode.HELLO_WORLD,
+                            onCheckedChange = { if (it) originMode = LocalOriginMode.HELLO_WORLD },
+                            enabled = !locked,
+                            modifier = Modifier.weight(1f),
+                            shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
+                        ) {
+                            Text("Demo Page", maxLines = 1)
+                        }
+                    }
+                }
+
+                when (originMode) {
+                    LocalOriginMode.LOCAL_URL -> {
+                        OutlinedTextField(
+                            value = targetInput,
+                            onValueChange = { targetInput = it },
+                            enabled = !locked,
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Local Target URL or Port") },
+                            placeholder = { Text("http://127.0.0.1:8080") },
+                            singleLine = true,
+                            supportingText = {
+                                Text("Example: http://127.0.0.1:8080 or just 8000")
+                            },
                         )
+                    }
+
+                    LocalOriginMode.FILE_SHARE -> {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = if (settings.sharedUri.isNotBlank()) {
+                                        val kind = if (settings.sharedIsDirectory) "Folder" else "File"
+                                        "Selected $kind: ${settings.sharedDisplayName.ifBlank { settings.sharedUri }}"
+                                    } else {
+                                        "No file or folder selected yet"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    text = "Starts an embedded Web UI on this device with inline media preview and ZIP folder downloads.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = onPickFile,
+                                        enabled = !locked,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Rounded.InsertDriveFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Pick File")
+                                    }
+                                    FilledTonalButton(
+                                        onClick = onPickFolder,
+                                        enabled = !locked,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Pick Folder")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    LocalOriginMode.HTTP_PROXY -> {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "Phone HTTP Proxy Gateway",
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                }
+                                Text(
+                                    text = "Serves a Web Proxy & /proxy?url=… API directly on trycloudflare.com, plus /_ws_tunnel + bridge.py for full HTTPS CONNECT proxy apps.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Require Proxy Key / Auth", style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            text = "Recommended when sharing your URL",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = proxyAuthEnabled,
+                                        onCheckedChange = { proxyAuthEnabled = it },
+                                        enabled = !locked,
+                                    )
+                                }
+                                if (proxyAuthEnabled) {
+                                    OutlinedTextField(
+                                        value = proxyUsername,
+                                        onValueChange = { proxyUsername = it },
+                                        enabled = !locked,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        label = { Text("Proxy Username") },
+                                        singleLine = true,
+                                    )
+                                    OutlinedTextField(
+                                        value = proxyPassword,
+                                        onValueChange = { proxyPassword = it },
+                                        enabled = !locked,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        label = { Text("Proxy Password / Key") },
+                                        singleLine = true,
+                                        trailingIcon = {
+                                            IconButton(
+                                                enabled = !locked,
+                                                onClick = { proxyPassword = EmbeddedOriginServer.generateRandomPassword() },
+                                            ) {
+                                                Icon(Icons.Rounded.Refresh, contentDescription = "Regenerate key")
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    LocalOriginMode.HELLO_WORLD -> {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "Built-in Demo Origin (--hello-world)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    text = "Serves Cloudflare's built-in Hello World diagnostic page for instant connectivity verification.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -1133,7 +1633,16 @@ private fun TunnelConfigSheet(
                 }
 
                 Button(
-                    onClick = { onSaveQuickOptions(targetInput, useHelloWorld, protocol) },
+                    onClick = {
+                        onSaveQuickOptions(
+                            targetInput,
+                            originMode,
+                            protocol,
+                            proxyAuthEnabled,
+                            proxyUsername,
+                            proxyPassword,
+                        )
+                    },
                     enabled = !locked,
                     modifier = Modifier.fillMaxWidth(),
                 ) {

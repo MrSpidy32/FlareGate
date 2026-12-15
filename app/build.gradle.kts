@@ -7,13 +7,13 @@ plugins {
 
 val appVersionName: String = providers.gradleProperty("flaregate.versionName")
     .orElse(providers.environmentVariable("FLAREGATE_VERSION_NAME"))
-    .orElse("1.0.0")
+    .orElse("2.0.0")
     .get()
 
 val appVersionCode: Int = providers.gradleProperty("flaregate.versionCode")
     .orElse(providers.environmentVariable("FLAREGATE_VERSION_CODE"))
     .map { it.toInt() }
-    .orElse(10000)
+    .orElse(20000)
     .get()
 
 val enableAbiSplits: Boolean = providers.gradleProperty("flaregate.abiSplits")
@@ -124,6 +124,9 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
+    implementation(libs.androidx.glance.appwidget)
+    implementation(libs.androidx.glance.material3)
+    implementation(libs.zxing.core)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)

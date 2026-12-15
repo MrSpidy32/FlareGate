@@ -9,17 +9,20 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.mrspidy32.flaregate.FlareGateApp
 import com.mrspidy32.flaregate.MainActivity
+import com.mrspidy32.flaregate.model.LocalOriginMode
+import com.mrspidy32.flaregate.model.TunnelMetrics
 import com.mrspidy32.flaregate.model.TunnelMode
 import com.mrspidy32.flaregate.model.TunnelSettings
 import com.mrspidy32.flaregate.model.TunnelStatus
 import com.mrspidy32.flaregate.model.TunnelUiState
 import com.mrspidy32.flaregate.tunnel.TunnelForegroundService
 import com.mrspidy32.flaregate.ui.theme.FlareGateTheme
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -58,7 +61,7 @@ class FlareGateFlowTest {
                     },
                     onSaveToken = { _, _, _ -> },
                     onClearToken = {},
-                    onSaveQuickOptions = { _, _, _ -> },
+                    onSaveQuickOptions = { _, _, _, _, _, _ -> },
                     onDismissError = {},
                     onClearLogs = {},
                 )
@@ -79,6 +82,66 @@ class FlareGateFlowTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("https://solar-test.trycloudflare.com").assertExists()
         composeRule.onNodeWithContentDescription("Stop Tunnel").assertExists()
+
+        // Verify Live Edge & Data card + QR Code dialog
+        state = state.copy(
+            metrics = TunnelMetrics(
+                edgeLocation = "maa01",
+                protocol = "quic",
+                haConnections = 1,
+                totalRequests = 7,
+                rxBytes = 4096L,
+                txBytes = 8192L,
+                smoothedRttMs = 14,
+            ),
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("MAA01").assertExists()
+        composeRule.onNodeWithContentDescription("Show QR Code").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Scan Tunnel URL").assertExists()
+        composeRule.onNodeWithText("Done").performClick()
+        composeRule.waitForIdle()
+        assertTrue(QrCodeGenerator.generate("https://solar-test.trycloudflare.com") != null)
+    }
+
+    @Test
+    fun `origin config sheet lets user switch to file share and http proxy modes`() {
+        var savedMode: LocalOriginMode? = null
+        val state = TunnelUiState(
+            status = TunnelStatus.Idle,
+            settings = TunnelSettings(mode = TunnelMode.QUICK, originMode = LocalOriginMode.LOCAL_URL),
+            binaryAvailable = true,
+        )
+
+        composeRule.setContent {
+            FlareGateTheme(dynamicColor = false) {
+                FlareGateScreen(
+                    uiState = state,
+                    onModeChange = {},
+                    onToggleTunnel = { true },
+                    onSaveToken = { _, _, _ -> },
+                    onClearToken = {},
+                    onSaveQuickOptions = { _, originMode, _, _, _, _ -> savedMode = originMode },
+                    onDismissError = {},
+                    onClearLogs = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("127.0.0.1:8080").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("File Share").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Pick File").assertExists()
+        composeRule.onNodeWithText("Pick Folder").assertExists()
+
+        composeRule.onNodeWithText("HTTP Proxy").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Phone HTTP Proxy Gateway").assertExists()
+        composeRule.onNodeWithText("Save Options").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        assertEquals(LocalOriginMode.HTTP_PROXY, savedMode)
     }
 
     @Test

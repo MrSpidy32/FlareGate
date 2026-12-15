@@ -5,4 +5,6 @@
     <string name="notification_channel_desc">Persistent status for active FlareGate tunnel connections</string>
     <string name="action_stop_tunnel">Stop Tunnel</string>
     <string name="action_copy_url">Copy URL</string>
+    <string name="widget_description">Toggle your Cloudflare tunnel and copy its active URL</string>
+    <string name="qs_tile_label">FlareGate</string>
 </resources>

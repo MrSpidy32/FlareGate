@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import com.mrspidy32.flaregate.FlareGateApp
 import com.mrspidy32.flaregate.MainActivity
 import com.mrspidy32.flaregate.R
+import com.mrspidy32.flaregate.model.LocalOriginMode
 import com.mrspidy32.flaregate.model.TunnelMode
 import com.mrspidy32.flaregate.model.TunnelProtocol
 import com.mrspidy32.flaregate.model.TunnelSettings
@@ -115,6 +116,7 @@ class TunnelForegroundService : Service() {
                         updateNotification(
                             title = "Tunnel live",
                             body = subtitle,
+                            publicUrl = status.publicUrl,
                         )
                     }
 
@@ -159,14 +161,14 @@ class TunnelForegroundService : Service() {
         }
     }
 
-    private fun updateNotification(title: String, body: String) {
+    private fun updateNotification(title: String, body: String, publicUrl: String? = null) {
         runCatching {
             val nm = getSystemService(NotificationManager::class.java) ?: return
-            nm.notify(NOTIFICATION_ID, buildNotification(title, body))
+            nm.notify(NOTIFICATION_ID, buildNotification(title, body, publicUrl))
         }
     }
 
-    private fun buildNotification(title: String, body: String): Notification {
+    private fun buildNotification(title: String, body: String, publicUrl: String? = null): Notification {
         val openAppIntent = PendingIntent.getActivity(
             this,
             0,
@@ -185,7 +187,7 @@ class TunnelForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_tunnel_tile)
             .setContentTitle(title)
             .setContentText(body)
@@ -197,7 +199,22 @@ class TunnelForegroundService : Service() {
                 getString(R.string.action_stop_tunnel),
                 stopIntent,
             )
-            .build()
+
+        if (!publicUrl.isNullOrBlank()) {
+            val copyIntent = PendingIntent.getActivity(
+                this,
+                2,
+                Intent(this, MainActivity::class.java).apply {
+                    action = MainActivity.ACTION_COPY_URL
+                    putExtra(MainActivity.EXTRA_PUBLIC_URL, publicUrl)
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, getString(R.string.action_copy_url), copyIntent)
+        }
+
+        return builder.build()
     }
 
     private fun extractSettings(intent: Intent?): TunnelSettings? {
@@ -208,12 +225,23 @@ class TunnelForegroundService : Service() {
         val protocol = intent.getStringExtra(EXTRA_PROTOCOL)
             ?.let { runCatching { TunnelProtocol.valueOf(it) }.getOrNull() }
             ?: TunnelProtocol.AUTO
+        val legacyHello = intent.getBooleanExtra(EXTRA_USE_HELLO_WORLD, false)
+        val originMode = intent.getStringExtra(EXTRA_ORIGIN_MODE)
+            ?.let { runCatching { LocalOriginMode.valueOf(it) }.getOrNull() }
+            ?: if (legacyHello) LocalOriginMode.HELLO_WORLD else LocalOriginMode.LOCAL_URL
 
         return TunnelSettings(
             mode = mode,
             localTargetUrl = intent.getStringExtra(EXTRA_LOCAL_TARGET_URL)
                 ?: TunnelSettings.DEFAULT_LOCAL_TARGET_URL,
-            useHelloWorldOrigin = intent.getBooleanExtra(EXTRA_USE_HELLO_WORLD, false),
+            originMode = originMode,
+            sharedUri = intent.getStringExtra(EXTRA_SHARED_URI).orEmpty(),
+            sharedDisplayName = intent.getStringExtra(EXTRA_SHARED_NAME).orEmpty(),
+            sharedIsDirectory = intent.getBooleanExtra(EXTRA_SHARED_IS_DIR, false),
+            proxyAuthEnabled = intent.getBooleanExtra(EXTRA_PROXY_AUTH_ENABLED, false),
+            proxyUsername = intent.getStringExtra(EXTRA_PROXY_USERNAME)
+                ?: TunnelSettings.DEFAULT_PROXY_USERNAME,
+            proxyPassword = intent.getStringExtra(EXTRA_PROXY_PASSWORD).orEmpty(),
             cfToken = intent.getStringExtra(EXTRA_CF_TOKEN).orEmpty(),
             permanentUrlHint = intent.getStringExtra(EXTRA_PERMANENT_URL_HINT).orEmpty(),
             protocol = protocol,
@@ -228,23 +256,40 @@ class TunnelForegroundService : Service() {
 
         private const val EXTRA_MODE = "extra_mode"
         private const val EXTRA_LOCAL_TARGET_URL = "extra_local_target_url"
+        private const val EXTRA_ORIGIN_MODE = "extra_origin_mode"
         private const val EXTRA_USE_HELLO_WORLD = "extra_use_hello_world"
+        private const val EXTRA_SHARED_URI = "extra_shared_uri"
+        private const val EXTRA_SHARED_NAME = "extra_shared_name"
+        private const val EXTRA_SHARED_IS_DIR = "extra_shared_is_dir"
+        private const val EXTRA_PROXY_AUTH_ENABLED = "extra_proxy_auth_enabled"
+        private const val EXTRA_PROXY_USERNAME = "extra_proxy_username"
+        private const val EXTRA_PROXY_PASSWORD = "extra_proxy_password"
         private const val EXTRA_CF_TOKEN = "extra_cf_token"
         private const val EXTRA_PERMANENT_URL_HINT = "extra_permanent_url_hint"
         private const val EXTRA_PROTOCOL = "extra_protocol"
 
-        fun startTunnel(context: Context, settings: TunnelSettings? = null) {
-            val intent = Intent(context, TunnelForegroundService::class.java).apply {
+        fun buildStartIntent(context: Context, settings: TunnelSettings? = null): Intent =
+            Intent(context, TunnelForegroundService::class.java).apply {
                 action = ACTION_START
                 if (settings != null) {
                     putExtra(EXTRA_MODE, settings.mode.name)
                     putExtra(EXTRA_LOCAL_TARGET_URL, settings.localTargetUrl)
+                    putExtra(EXTRA_ORIGIN_MODE, settings.originMode.name)
                     putExtra(EXTRA_USE_HELLO_WORLD, settings.useHelloWorldOrigin)
+                    putExtra(EXTRA_SHARED_URI, settings.sharedUri)
+                    putExtra(EXTRA_SHARED_NAME, settings.sharedDisplayName)
+                    putExtra(EXTRA_SHARED_IS_DIR, settings.sharedIsDirectory)
+                    putExtra(EXTRA_PROXY_AUTH_ENABLED, settings.proxyAuthEnabled)
+                    putExtra(EXTRA_PROXY_USERNAME, settings.proxyUsername)
+                    putExtra(EXTRA_PROXY_PASSWORD, settings.proxyPassword)
                     putExtra(EXTRA_CF_TOKEN, settings.cfToken)
                     putExtra(EXTRA_PERMANENT_URL_HINT, settings.permanentUrlHint)
                     putExtra(EXTRA_PROTOCOL, settings.protocol.name)
                 }
             }
+
+        fun startTunnel(context: Context, settings: TunnelSettings? = null) {
+            val intent = buildStartIntent(context, settings)
             val app = context.applicationContext as? FlareGateApp
             try {
                 ContextCompat.startForegroundService(context, intent)
