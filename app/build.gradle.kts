@@ -7,13 +7,13 @@ plugins {
 
 val appVersionName: String = providers.gradleProperty("flaregate.versionName")
     .orElse(providers.environmentVariable("FLAREGATE_VERSION_NAME"))
-    .orElse("2.0.1")
+    .orElse("2.0.2")
     .get()
 
 val appVersionCode: Int = providers.gradleProperty("flaregate.versionCode")
     .orElse(providers.environmentVariable("FLAREGATE_VERSION_CODE"))
     .map { it.toInt() }
-    .orElse(20001)
+    .orElse(20002)
     .get()
 
 val enableAbiSplits: Boolean = providers.gradleProperty("flaregate.abiSplits")

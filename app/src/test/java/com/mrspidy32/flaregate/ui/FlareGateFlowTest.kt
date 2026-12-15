@@ -5,11 +5,14 @@ import android.content.Intent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.width
 import androidx.test.core.app.ApplicationProvider
 import com.mrspidy32.flaregate.FlareGateApp
 import com.mrspidy32.flaregate.MainActivity
@@ -97,6 +100,8 @@ class FlareGateFlowTest {
         )
         composeRule.waitForIdle()
         composeRule.onNodeWithText("MAA01").assertExists()
+        composeRule.onNodeWithText("Requests").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Errors").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Show QR Code").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Scan Tunnel URL").assertExists()
@@ -142,6 +147,105 @@ class FlareGateFlowTest {
         composeRule.onNodeWithText("Save Options").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(LocalOriginMode.HTTP_PROXY, savedMode)
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w411dp-h915dp-xxhdpi")
+    fun `phone viewport shows connected hero url and all telemetry cards without scrolling`() {
+        val state = TunnelUiState(
+            status = TunnelStatus.Connected(
+                mode = TunnelMode.QUICK,
+                publicUrl = "https://solar-test.trycloudflare.com",
+                connectedAtEpochMs = System.currentTimeMillis(),
+            ),
+            settings = TunnelSettings(mode = TunnelMode.QUICK),
+            metrics = TunnelMetrics(
+                edgeLocation = "maa01",
+                protocol = "quic",
+                haConnections = 1,
+                totalRequests = 7,
+                rxBytes = 4096L,
+                txBytes = 8192L,
+                smoothedRttMs = 14,
+            ),
+            binaryAvailable = true,
+        )
+
+        composeRule.setContent {
+            FlareGateTheme(dynamicColor = false) {
+                FlareGateScreen(
+                    uiState = state,
+                    onModeChange = {},
+                    onToggleTunnel = { true },
+                    onSaveToken = { _, _, _ -> },
+                    onClearToken = {},
+                    onSaveQuickOptions = { _, _, _, _, _, _ -> },
+                    onDismissError = {},
+                    onClearLogs = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Stop Tunnel").assertIsDisplayed()
+        composeRule.onNodeWithText("https://solar-test.trycloudflare.com").assertIsDisplayed()
+        composeRule.onNodeWithText("Edge POP").assertIsDisplayed()
+        composeRule.onNodeWithText("Data Used").assertIsDisplayed()
+        composeRule.onNodeWithText("Requests").assertIsDisplayed()
+        composeRule.onNodeWithText("Errors").assertIsDisplayed()
+        composeRule.onNodeWithText("Add CF Token").assertIsDisplayed()
+    }
+
+    @Test
+    fun `long file share name shows summary card and never truncates Add CF Token`() {
+        val longName = "fe464fe6da38f5b16d030d_example_long_media_file.mp4"
+        var state by mutableStateOf(
+            TunnelUiState(
+                status = TunnelStatus.Idle,
+                settings = TunnelSettings(
+                    mode = TunnelMode.QUICK,
+                    originMode = LocalOriginMode.FILE_SHARE,
+                    sharedUri = "content://example/a.mp4",
+                    sharedDisplayName = "a.mp4",
+                ),
+                binaryAvailable = true,
+            ),
+        )
+
+        composeRule.setContent {
+            FlareGateTheme(dynamicColor = false) {
+                FlareGateScreen(
+                    uiState = state,
+                    onModeChange = {},
+                    onToggleTunnel = { true },
+                    onSaveToken = { _, _, _ -> },
+                    onClearToken = {},
+                    onSaveQuickOptions = { _, _, _, _, _, _ -> },
+                    onDismissError = {},
+                    onClearLogs = {},
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        val baselineTokenWidth = composeRule.onNodeWithText("Add CF Token").getBoundsInRoot().width
+
+        state = state.copy(
+            settings = state.settings.copy(
+                sharedUri = "content://example/$longName",
+                sharedDisplayName = longName,
+            ),
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Sharing File").assertIsDisplayed()
+        composeRule.onNodeWithText(longName).assertIsDisplayed()
+        val shareChipBounds = composeRule.onNodeWithText("Share: $longName").getBoundsInRoot()
+        val tokenBounds = composeRule.onNodeWithText("Add CF Token").assertIsDisplayed().getBoundsInRoot()
+        assertEquals(baselineTokenWidth.value, tokenBounds.width.value, 0.5f)
+        assertTrue(
+            "Expected origin chip ($shareChipBounds) not to overlap Add CF Token ($tokenBounds)",
+            shareChipBounds.right <= tokenBounds.left,
+        )
     }
 
     @Test
