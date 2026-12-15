@@ -1,6 +1,7 @@
 package com.mrspidy32.flaregate
 
 import android.app.Application
+import android.content.Context
 import com.mrspidy32.flaregate.data.TunnelPreferencesRepository
 import com.mrspidy32.flaregate.system.SystemIntegrationSync
 import com.mrspidy32.flaregate.tunnel.TunnelRuntimeController
@@ -16,9 +17,20 @@ class FlareGateApp : Application() {
     lateinit var runtimeController: TunnelRuntimeController
         private set
 
+    @Volatile
+    private var crashRecorderInstalled = false
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        // Install before ContentProvider initialization so startup provider crashes are also captured.
+        installCrashRecorder()
+    }
+
     override fun onCreate() {
         super.onCreate()
-        installCrashRecorder()
+        if (!crashRecorderInstalled) {
+            installCrashRecorder()
+        }
         preferencesRepository = TunnelPreferencesRepository(this)
         runtimeController = TunnelRuntimeController(this).apply {
             onSystemUiRefresh = { SystemIntegrationSync.refresh(this@FlareGateApp) }
@@ -38,6 +50,8 @@ class FlareGateApp : Application() {
     private fun crashReportFile(): File = File(filesDir, CRASH_LOG_FILE)
 
     private fun installCrashRecorder() {
+        if (crashRecorderInstalled) return
+        crashRecorderInstalled = true
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             runCatching {
